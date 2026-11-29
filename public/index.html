@@ -522,15 +522,27 @@ window.addEventListener('DOMContentLoaded',async()=>{
 });
 
 async function checkAuth(){
+  let user=null;
   try{
     const res=await fetch('/api/auth/me');
-    if(!res.ok){showAuthPage();return;}
-    const {user}=await res.json();
-    if(!user){showAuthPage();return;}
-    currentUser=user;
-    renderUserPill(user);
-    await loadCloudData();
-  }catch(e){showAuthPage();}
+    if(res.ok)({user}=await res.json());
+  }catch(e){}
+  if(!user){showAuthPage();return;}
+  currentUser=user;
+  // Signed in: a rendering error must never send the user back to the login page
+  try{renderUserPill(user);}catch(e){console.error('renderUserPill failed',e);}
+  try{await loadCloudData();}
+  catch(e){console.error('loadCloudData failed',e);showTabs();gp('upload',document.querySelector('[onclick*=upload]'));}
+}
+
+// Run a render step; on failure log it and optionally clear the local cache that caused it
+function safeRun(label,fn,clearKeys){
+  try{fn();return true;}
+  catch(e){
+    console.error(`${label} failed`,e);
+    (clearKeys||[]).forEach(k=>{try{localStorage.removeItem(k);}catch(_){}});
+    return false;
+  }
 }
 
 function showAuthPage(){
@@ -561,15 +573,15 @@ async function loadCloudData(){
     try{rows=JSON.parse(localStorage.getItem(TK)||'[]');}catch(e){rows=[];}
     venmoNames={...JSON.parse(localStorage.getItem(VK)||'{}'),...(data.venmo||{})};
     try{localStorage.setItem(VK,JSON.stringify(venmoNames));}catch(e){}
-    mergeSessions(data.sessions||[]);
+    safeRun('mergeSessions',()=>mergeSessions(data.sessions||[]),[SESS_KEY]);
     setSyncing(false);
     showTabs();
-    if(fld.length){rAll();gp('split',document.getElementById('t-split'));}
+    if(fld.length&&safeRun('rAll',rAll)){gp('split',document.getElementById('t-split'));}
     else{gp('upload',document.querySelector('[onclick*=upload]'));}
-    rHist();
+    safeRun('rHist',rHist,[HK]);
     const m=location.pathname.match(/\/view\/([a-zA-Z0-9]+)/);
-    if(m)loadSess(m[1]);
-  }catch(e){setSyncing(false);loadLocal();}
+    if(m)safeRun('loadSess',()=>loadSess(m[1]));
+  }catch(e){console.error('cloud load failed',e);setSyncing(false);loadLocal();}
 }
 
 function loadLocal(){
@@ -579,11 +591,11 @@ function loadLocal(){
   try{venmoNames=JSON.parse(localStorage.getItem(VK)||'{}');}catch(e){venmoNames={};}
 
   showTabs();
-  if(rows.length){rcf();rAll();gp('split',document.getElementById('t-split'));}
-  else{gp('upload',document.querySelector('[onclick*=upload]'));}
-  rHist();
+  if(rows.length&&safeRun('local rows',()=>{rcf();rAll();},[TK])){gp('split',document.getElementById('t-split'));}
+  else{rows=[];gp('upload',document.querySelector('[onclick*=upload]'));}
+  safeRun('rHist',rHist,[HK]);
   const m=location.pathname.match(/\/view\/([a-zA-Z0-9]+)/);
-  if(m)loadSess(m[1]);
+  if(m)safeRun('loadSess',()=>loadSess(m[1]));
 }
 
 function setSyncing(on){const d=document.getElementById('sync-dot');if(d)d.classList.toggle('syncing',on);}
